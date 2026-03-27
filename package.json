@@ -1,0 +1,13 @@
+{
+  "name": "pi-get-shit-done",
+  "version": "0.1.0",
+  "description": "Pi-native Get Shit Done workflow extension",
+  "license": "MIT",
+  "keywords": ["pi-package", "gsd", "workflow", "spec-driven-development"],
+  "peerDependencies": {
+    "@mariozechner/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": ["./extensions"]
+  }
+}
