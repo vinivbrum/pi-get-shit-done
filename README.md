@@ -1,56 +1,71 @@
 # pi-get-shit-done
 
-Pi-native adaptation of Get Shit Done for guided project initialization and planning.
+Pi-native adaptation of Get Shit Done for guided project initialization and planning with state persistence.
 
 ## Vision
-A `.pi` extension that offers a primary `/get-shit-done` command to guide users through:
+A `.pi` extension that offers a primary `/get-shit-done` command to guide users through a structured workflow with persistent state and spec file generation.
 
-- questions
-- research
-- requirements
-- roadmap
-
-## Status
-V1 bootstrap implemented as a Pi-native editor workflow generator.
-
-Current focus:
-- accept a raw project idea
-- generate a structured planning draft inside Pi
-- expose helper commands for individual stages
-- provide a clean base for future persistence/orchestration work
+## Workflow Steps
+```
+init → questions → research → requirements → roadmap → complete
+```
 
 ## Commands
 
 ### Primary
-- `/get-shit-done <project idea>`
-
-Generates a draft covering:
-1. Questions
-2. Research
-3. Requirements
-4. Roadmap
+- `/get-shit-done <idea>` — Start or continue a workflow with a project idea
+- `/get-shit-done:status` — Show current workflow state and progress
+- `/get-shit-done:next` — Advance to the next step
+- `/get-shit-done:save` — Persist current draft to spec files
+- `/get-shit-done:reset` — Clear the current workflow state
 
 ### Helpers
-- `/get-shit-done:help`
-- `/get-shit-done:questions <project idea>`
-- `/get-shit-done:research <project idea>`
-- `/get-shit-done:requirements <project idea>`
-- `/get-shit-done:roadmap <project idea>`
+- `/get-shit-done:help` — Show usage information
+- `/get-shit-done:questions` — Show questions section
+- `/get-shit-done:research` — Show research section
+- `/get-shit-done:requirements` — Show requirements section
+- `/get-shit-done:roadmap` — Show roadmap section
 
-## Example
+## State Persistence
+
+v2 adds automatic state management:
+
+- State stored in `.gsd/state.json`
+- Spec files persisted to `context-os/specs/<date>-<slug>/`
+- Incremental workflow: start, stop, resume
+- Each step advances through the workflow
+
+## Example Session
 
 ```text
 /get-shit-done Build a Pi-native extension for project discovery and roadmap creation
+/get-shit-done:status
+/get-shit-done:next
+/get-shit-done:save
 ```
 
-## Notes
-- This version is intentionally Pi-native and starts from a clean base.
-- It does not depend on `~/.claude/...` paths.
-- It does not use vendored upstream markdown workflows as its core engine.
-- `pi-gsd` remains a reference project, not the implementation foundation.
+## Architecture
 
-## Next planned iterations
-- persist generated artifacts to files
-- support guided multi-step state transitions
-- integrate reusable patterns from `pi-ctx`
-- deepen orchestration for end-to-end planning flows
+```
+extensions/
+  index.ts          — Main command registration
+  lib/
+    state.ts        — State management, persistence, transitions
+```
+
+## Design Decisions
+
+- **Pi-native**: Built specifically for the Pi extension model
+- **No ~/.claude/... paths**: State and specs live in the project
+- **Incremental workflow**: Start, advance, persist, resume
+- **Inspired by pi-ctx**: Uses similar patterns for state and file management
+
+## Next Planned
+
+- Interactive question answering
+- Research agent integration
+- Requirements approval flow
+- Roadmap task generation
+
+## License
+MIT

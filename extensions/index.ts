@@ -1,245 +1,357 @@
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import {
+  WorkflowStep,
+  WorkflowState,
+  readState,
+  writeState,
+  createInitialState,
+  transitionStep,
+  writeSpecFile,
+  getSpecFiles,
+  getSpecDir,
+} from "./lib/state.ts";
 
-type StepKey = "questions" | "research" | "requirements" | "roadmap";
+const STATE_HELP = `
+Pi Get Shit Done — v2 with state persistence
 
-type WorkflowState = {
-  projectName: string;
-  rawIdea: string;
-  questions: string[];
-  researchTracks: string[];
-  requirements: string[];
-  roadmap: { phase: string; outcome: string }[];
-};
+Commands:
+  /get-shit-done <idea>           Start or continue a workflow
+  /get-shit-done:status           Show current workflow state
+  /get-shit-done:next             Advance to the next step
+  /get-shit-done:save             Persist current draft to spec files
+  /get-shit-done:reset            Clear the current workflow state
 
-const DEFAULT_QUESTIONS = [
-  "What exact problem are we solving?",
-  "Who is the primary user?",
-  "What must be true for v1 to feel successful?",
-  "What existing code, extension, or workflow can we reuse?",
-  "What is explicitly out of scope for v1?",
-];
+Step order:
+  init → questions → research → requirements → roadmap → complete
 
-const DEFAULT_RESEARCH_TRACKS = [
-  "Inspect existing Pi extensions and reusable patterns",
-  "Review adjacent projects or upstream workflow references",
-  "Identify UX expectations, commands, and orchestration constraints",
-  "List technical risks, unknowns, and implementation shortcuts",
-];
+Examples:
+  /get-shit-done Build a Pi-native extension for project discovery
+  /get-shit-done:status
+  /get-shit-done:next
+  /get-shit-done:save
+`;
 
-function slugify(input: string) {
-  return input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "new-project";
-}
-
-function titleCaseFromIdea(input: string) {
-  const cleaned = input.trim();
-  if (!cleaned) return "New Project";
-  const short = cleaned.split(/[.!?\n]/)[0].trim();
-  return short.length > 72 ? `${short.slice(0, 69)}...` : short;
-}
-
-function inferRequirements(idea: string): string[] {
-  const base = [
-    "Capture the project idea and initialization context in a durable planning artifact",
-    "Guide the user through structured clarification questions before implementation",
-    "Summarize research inputs, reusable code, and known constraints",
-    "Produce a concise v1 requirements list with explicit out-of-scope items",
-    "Generate a phased roadmap ready for planning or execution",
-  ];
-
-  if (/pi|extension|slash command|command/i.test(idea)) {
-    base.unshift("Register or define the primary Pi command and user entrypoint for the workflow");
-  }
-
-  if (/research/i.test(idea)) {
-    base.push("Support a research-first step before locking requirements and roadmap");
-  }
-
-  return Array.from(new Set(base));
-}
-
-function inferRoadmap(requirements: string[]): { phase: string; outcome: string }[] {
-  const defaults = [
-    {
-      phase: "Phase 1 — Discovery Setup",
-      outcome: "Capture project context, goals, constraints, and reusable assets.",
-    },
-    {
-      phase: "Phase 2 — Research & Shaping",
-      outcome: "Turn open questions into concrete implementation direction.",
-    },
-    {
-      phase: "Phase 3 — Requirements",
-      outcome: "Lock the v1 scope, exclusions, and success criteria.",
-    },
-    {
-      phase: "Phase 4 — Roadmap",
-      outcome: "Split the approved scope into executable phases.",
-    },
-  ];
-
-  if (requirements.length <= 3) return defaults.slice(0, 3);
-  return defaults;
-}
-
-function buildWorkflowState(args: string): WorkflowState {
-  const rawIdea = args.trim();
-  const projectName = titleCaseFromIdea(rawIdea || "New Project");
-  const requirements = inferRequirements(rawIdea);
-
-  return {
-    projectName,
-    rawIdea,
-    questions: DEFAULT_QUESTIONS,
-    researchTracks: DEFAULT_RESEARCH_TRACKS,
-    requirements,
-    roadmap: inferRoadmap(requirements),
-  };
-}
-
-function renderHelp() {
-  return [
-    "Pi Get Shit Done",
-    "",
-    "Primary command:",
-    "- /get-shit-done <project idea>",
-    "",
-    "Optional helpers:",
-    "- /get-shit-done:help",
-    "- /get-shit-done:questions <project idea>",
-    "- /get-shit-done:research <project idea>",
-    "- /get-shit-done:requirements <project idea>",
-    "- /get-shit-done:roadmap <project idea>",
-    "",
-    "Examples:",
-    "- /get-shit-done Build a Pi-native framework for questions → research → requirements → roadmap",
-    "- /get-shit-done:requirements Create an extension that guides project initialization",
-  ].join("\n");
-}
-
-function renderStep(step: StepKey, state: WorkflowState) {
-  const sections: Record<StepKey, string[]> = {
-    questions: [
-      `# ${state.projectName}`,
-      "",
-      "## Questions",
-      ...state.questions.map((question, index) => `${index + 1}. ${question}`),
-      "",
-      "## User idea",
-      state.rawIdea || "Describe the project idea here.",
-    ],
-    research: [
-      `# ${state.projectName}`,
-      "",
-      "## Research Tracks",
-      ...state.researchTracks.map((item, index) => `- [ ] R${index + 1}: ${item}`),
-      "",
-      "## Reuse Candidates",
-      "- Existing Pi extensions",
-      "- Prior specs / planning docs",
-      "- UX patterns from adjacent workflows",
-    ],
-    requirements: [
-      `# ${state.projectName}`,
-      "",
-      "## Draft Requirements",
-      ...state.requirements.map((item, index) => `- [ ] REQ-${index + 1}: ${item}`),
-      "",
-      "## Out of Scope",
-      "- [ ] Full end-to-end autonomous execution unless explicitly approved",
-      "- [ ] Nice-to-have polish before the core flow works",
-    ],
-    roadmap: [
-      `# ${state.projectName}`,
-      "",
-      "## Draft Roadmap",
-      ...state.roadmap.flatMap((item, index) => [
-        `### ${index + 1}. ${item.phase}`,
-        item.outcome,
-        "",
-      ]),
-      "## Next Step",
-      "Convert each phase into implementation tasks once the requirements are approved.",
-    ],
+function renderStatus(state: WorkflowState): string {
+  const stepEmoji: Record<WorkflowStep, string> = {
+    init: "○",
+    questions: "◐",
+    research: "◐",
+    requirements: "◐",
+    roadmap: "◐",
+    complete: "●",
   };
 
-  return sections[step].join("\n");
+  const lines = [
+    `# ${state.projectName}`,
+    "",
+    `State: ${stepEmoji[state.currentStep]} ${state.currentStep}`,
+    `Created: ${state.createdAt}`,
+    `Updated: ${state.updatedAt}`,
+    "",
+    "## Progress",
+    `- Questions: ${state.questions.length} items`,
+    `- Research tracks: ${state.researchTracks.length} items`,
+    `- Requirements: ${state.requirements.length} items`,
+    `- Roadmap phases: ${state.roadmap.length} phases`,
+  ];
+
+  const specFiles = getSpecFiles(process.cwd(), state.slug);
+  if (specFiles.length > 0) {
+    lines.push("", "## Persisted spec files", ...specFiles.map(f => `- ${f}`));
+  }
+
+  return lines.join("\n");
 }
 
-function renderFullWorkflow(state: WorkflowState) {
-  const specSlug = slugify(state.projectName);
-
+function renderQuestions(state: WorkflowState): string {
   return [
     `# ${state.projectName}`,
     "",
-    "Pi-native Get Shit Done workflow draft",
+    "## Questions",
+    ...state.questions.map((q, i) => `${i + 1}. ${q}`),
     "",
-    "## Suggested spec folder",
-    `context-os/specs/<date>-${specSlug}/`,
-    "",
-    "## 1. Questions",
-    ...state.questions.map((question, index) => `${index + 1}. ${question}`),
-    "",
-    "## 2. Research",
-    ...state.researchTracks.map((item, index) => `- [ ] R${index + 1}: ${item}`),
-    "",
-    "## 3. Requirements",
-    ...state.requirements.map((item, index) => `- [ ] REQ-${index + 1}: ${item}`),
-    "",
-    "## 4. Roadmap",
-    ...state.roadmap.flatMap((item, index) => [
-      `### ${index + 1}. ${item.phase}`,
-      item.outcome,
-      "",
-    ]),
     "## Raw Idea",
-    state.rawIdea || "Describe the project idea here.",
+    state.rawIdea || "(no idea captured yet)",
     "",
-    "## Notes",
-    "- This v1 command produces a structured planning draft inside the editor.",
-    "- Next iterations can persist files, orchestrate subcommands, and integrate deeper Pi-native UX.",
+    "---",
+    "Run /get-shit-done:next to proceed to research.",
   ].join("\n");
 }
 
-function registerStepCommand(pi: ExtensionAPI, step: StepKey) {
-  pi.registerCommand(`get-shit-done:${step}`, {
-    description: `Generate the ${step} section for a project idea`,
-    handler: async (args, ctx) => {
-      const state = buildWorkflowState(args || "");
-      ctx.ui.setEditorText(renderStep(step, state));
-    },
-  });
+function renderResearch(state: WorkflowState): string {
+  return [
+    `# ${state.projectName}`,
+    "",
+    "## Research Tracks",
+    ...state.researchTracks.map((t, i) => `- [ ] R${i + 1}: ${t}`),
+    "",
+    "## Reuse Candidates",
+    "- Existing Pi extensions (see pi-ctx patterns)",
+    "- Prior specs / planning docs",
+    "- UX patterns from adjacent workflows",
+    "",
+    "---",
+    "Run /get-shit-done:next to proceed to requirements.",
+  ].join("\n");
+}
+
+function renderRequirements(state: WorkflowState): string {
+  return [
+    `# ${state.projectName}`,
+    "",
+    "## Draft Requirements",
+    ...state.requirements.map((r, i) => `- [ ] REQ-${i + 1}: ${r}`),
+    "",
+    "## Out of Scope",
+    "- Full end-to-end autonomous execution unless explicitly approved",
+    "- Nice-to-have polish before the core flow works",
+    "",
+    "---",
+    "Run /get-shit-done:next to proceed to roadmap.",
+  ].join("\n");
+}
+
+function renderRoadmap(state: WorkflowState): string {
+  return [
+    `# ${state.projectName}`,
+    "",
+    "## Draft Roadmap",
+    ...state.roadmap.flatMap((p, i) => [`### ${i + 1}. ${p.phase}`, p.outcome, ""]),
+    "## Next Steps",
+    "- Review and adjust phases as needed",
+    "- Run /get-shit-done:save to persist the full spec",
+    "- Run /get-shit-done:next to mark complete",
+    "",
+    "---",
+    "Run /get-shit-done:save to persist, or /get-shit-done:next to complete.",
+  ].join("\n");
+}
+
+function renderComplete(state: WorkflowState): string {
+  const specPath = getSpecDir(process.cwd(), state.slug);
+  return [
+    `# ${state.projectName} — Complete`,
+    "",
+    "The workflow has completed all steps.",
+    "",
+    "## Persisted artifacts",
+    specPath ? `- Spec folder: ${specPath}` : "- No spec folder created yet. Run /get-shit-done:save.",
+    "",
+    "---",
+    "To start a new workflow, run /get-shit-done <new-idea>",
+    "To reset this workflow, run /get-shit-done:reset",
+  ].join("\n");
+}
+
+function renderForStep(state: WorkflowState): string {
+  switch (state.currentStep) {
+    case "init":
+    case "questions":
+      return renderQuestions(state);
+    case "research":
+      return renderResearch(state);
+    case "requirements":
+      return renderRequirements(state);
+    case "roadmap":
+      return renderRoadmap(state);
+    case "complete":
+      return renderComplete(state);
+    default:
+      return renderQuestions(state);
+  }
+}
+
+function advanceStep(state: WorkflowState): WorkflowStep {
+  const order: WorkflowStep[] = ["init", "questions", "research", "requirements", "roadmap", "complete"];
+  const idx = order.indexOf(state.currentStep);
+  return idx < order.length - 1 ? order[idx + 1] : state.currentStep;
+}
+
+function saveSpec(state: WorkflowState): string[] {
+  const files: string[] = [];
+  const baseName = "spec.md";
+
+  const specContent = [
+    `# ${state.projectName}`,
+    "",
+    "## Questions",
+    ...state.questions.map((q, i) => `${i + 1}. ${q}`),
+    "",
+    "## Research Tracks",
+    ...state.researchTracks.map((t, i) => `- R${i + 1}: ${t}`),
+    "",
+    "## Requirements",
+    ...state.requirements.map((r, i) => `- REQ-${i + 1}: ${r}`),
+    "",
+    "## Roadmap",
+    ...state.roadmap.flatMap((p, i) => [`### ${i + 1}. ${p.phase}`, p.outcome, ""]),
+    "---",
+    `Generated by pi-get-shit-done at ${new Date().toISOString()}`,
+  ].join("\n");
+
+  const path = writeSpecFile(process.cwd(), state.slug, baseName, specContent);
+  files.push(path);
+
+  state.specPath = getSpecDir(process.cwd(), state.slug);
+  writeState(process.cwd(), state);
+
+  return files;
 }
 
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("get-shit-done", {
-    description: "Generate a Pi-native project initialization draft from a raw idea",
+    description: "Start or continue a Pi-native project initialization workflow",
     handler: async (args, ctx) => {
-      if (!args?.trim()) {
-        ctx.ui.setEditorText([
-          renderHelp(),
-          "",
-          "Tip: pass a short project idea after the command to generate a planning draft.",
-        ].join("\n"));
+      const rawIdea = (args || "").trim();
+
+      // No args: show help + status
+      if (!rawIdea) {
+        let state = readState(process.cwd());
+        if (!state) {
+          ctx.ui.setEditorText([STATE_HELP, "", "No active workflow. Start one with: /get-shit-done <idea>"].join("\n"));
+          return;
+        }
+        ctx.ui.setEditorText([STATE_HELP, "", renderStatus(state), "", renderForStep(state)].join("\n"));
         return;
       }
 
-      const state = buildWorkflowState(args);
-      ctx.ui.setEditorText(renderFullWorkflow(state));
+      // Has args: start or update workflow
+      let state = readState(process.cwd());
+      if (!state) {
+        state = createInitialState(rawIdea);
+      } else {
+        state.rawIdea = rawIdea;
+        state.projectName = rawIdea.split(/[.!?\n]/)[0].trim() || state.projectName;
+      }
+
+      state.currentStep = "questions";
+      writeState(process.cwd(), state);
+      ctx.ui.setEditorText(renderForStep(state));
     },
   });
 
-  pi.registerCommand("get-shit-done:help", {
-    description: "Show usage for the Pi Get Shit Done commands",
+  pi.registerCommand("get-shit-done:status", {
+    description: "Show the current workflow state and progress",
     handler: async (_args, ctx) => {
-      ctx.ui.setEditorText(renderHelp());
+      const state = readState(process.cwd());
+      if (!state) {
+        ctx.ui.setEditorText("No active workflow. Start one with: /get-shit-done <idea>");
+        return;
+      }
+      ctx.ui.setEditorText(renderStatus(state));
     },
   });
 
-  registerStepCommand(pi, "questions");
-  registerStepCommand(pi, "research");
-  registerStepCommand(pi, "requirements");
-  registerStepCommand(pi, "roadmap");
+  pi.registerCommand("get-shit-done:next", {
+    description: "Advance the workflow to the next step",
+    handler: async (_args, ctx) => {
+      let state = readState(process.cwd());
+      if (!state) {
+        ctx.ui.setEditorText("No active workflow. Start one with: /get-shit-done <idea>");
+        return;
+      }
+
+      const next = advanceStep(state);
+      const transition = transitionStep(state, next);
+
+      if (!transition.allowed) {
+        ctx.ui.setEditorText(`Cannot advance from ${state.currentStep} to ${next}. Check workflow order.`);
+        return;
+      }
+
+      state.currentStep = next;
+      writeState(process.cwd(), state);
+      ctx.ui.setEditorText([`Advanced to: ${next}`, "", renderForStep(state)].join("\n"));
+    },
+  });
+
+  pi.registerCommand("get-shit-done:save", {
+    description: "Persist the current workflow to spec files",
+    handler: async (_args, ctx) => {
+      const state = readState(process.cwd());
+      if (!state) {
+        ctx.ui.setEditorText("No active workflow to save. Start one with: /get-shit-done <idea>");
+        return;
+      }
+
+      const files = saveSpec(state);
+      ctx.ui.setEditorText([
+        `Saved spec for: ${state.projectName}`,
+        "",
+        "Files created:",
+        ...files.map(f => `- ${f}`),
+        "",
+        "Run /get-shit-done:status to see persisted artifacts.",
+      ].join("\n"));
+    },
+  });
+
+  pi.registerCommand("get-shit-done:reset", {
+    description: "Clear the current workflow state",
+    handler: async (_args, ctx) => {
+      const state = readState(process.cwd());
+      if (!state) {
+        ctx.ui.setEditorText("No active workflow to reset.");
+        return;
+      }
+
+      // Reset by creating fresh state
+      const fresh = createInitialState(state.rawIdea);
+      writeState(process.cwd(), fresh);
+      ctx.ui.setEditorText([
+        "Workflow reset.",
+        "",
+        "Previous project: " + state.projectName,
+        "Start fresh with: /get-shit-done <new-idea>",
+      ].join("\n"));
+    },
+  });
+
+  // Keep helper commands for individual sections (backward compat)
+  pi.registerCommand("get-shit-done:help", {
+    description: "Show usage for Pi Get Shit Done commands",
+    handler: async (_args, ctx) => {
+      ctx.ui.setEditorText(STATE_HELP);
+    },
+  });
+
+  pi.registerCommand("get-shit-done:questions", {
+    description: "Show the questions section for the current workflow",
+    handler: async (args, ctx) => {
+      const state = args?.trim()
+        ? createInitialState(args.trim())
+        : readState(process.cwd()) || createInitialState("New Project");
+      ctx.ui.setEditorText(renderQuestions(state));
+    },
+  });
+
+  pi.registerCommand("get-shit-done:research", {
+    description: "Show the research section for the current workflow",
+    handler: async (args, ctx) => {
+      const state = args?.trim()
+        ? createInitialState(args.trim())
+        : readState(process.cwd()) || createInitialState("New Project");
+      ctx.ui.setEditorText(renderResearch(state));
+    },
+  });
+
+  pi.registerCommand("get-shit-done:requirements", {
+    description: "Show the requirements section for the current workflow",
+    handler: async (args, ctx) => {
+      const state = args?.trim()
+        ? createInitialState(args.trim())
+        : readState(process.cwd()) || createInitialState("New Project");
+      ctx.ui.setEditorText(renderRequirements(state));
+    },
+  });
+
+  pi.registerCommand("get-shit-done:roadmap", {
+    description: "Show the roadmap section for the current workflow",
+    handler: async (args, ctx) => {
+      const state = args?.trim()
+        ? createInitialState(args.trim())
+        : readState(process.cwd()) || createInitialState("New Project");
+      ctx.ui.setEditorText(renderRoadmap(state));
+    },
+  });
 }

@@ -1,9 +1,9 @@
 {
   "name": "pi-get-shit-done",
   "version": "0.2.0",
-  "description": "Pi-native Get Shit Done workflow extension",
+  "description": "Pi-native Get Shit Done workflow extension with state persistence",
   "license": "MIT",
-  "keywords": ["pi-package", "gsd", "workflow", "spec-driven-development"],
+  "keywords": ["pi-package", "gsd", "workflow", "spec-driven-development", "state-management"],
   "peerDependencies": {
     "@mariozechner/pi-coding-agent": "*"
   },
