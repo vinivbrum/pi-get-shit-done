@@ -2,7 +2,7 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync, statSy
 import { join, basename } from "node:path";
 import { createHash } from "node:crypto";
 
-export type WorkflowStep = "init" | "questions" | "research" | "requirements" | "roadmap" | "complete";
+export type WorkflowStep = "init" | "questions" | "research" | "requirements" | "pending_approval" | "roadmap" | "complete";
 
 export type WorkflowState = {
   projectName: string;
@@ -16,6 +16,8 @@ export type WorkflowState = {
   requirements: string[];
   roadmap: { phase: string; outcome: string }[];
   specPath?: string;
+  approvedRequirements: boolean;
+  generatedTasks: string[];
 };
 
 export type StepTransition = {
@@ -68,16 +70,23 @@ export function createInitialState(rawIdea: string): WorkflowState {
     researchTracks: DEFAULT_RESEARCH_TRACKS,
     requirements: inferRequirements(rawIdea),
     roadmap: DEFAULT_ROADMAP,
+    approvedRequirements: false,
+    generatedTasks: [],
   };
 }
 
 export function transitionStep(state: WorkflowState, targetStep: WorkflowStep): StepTransition {
-  const order: WorkflowStep[] = ["init", "questions", "research", "requirements", "roadmap", "complete"];
+  const order: WorkflowStep[] = ["init", "questions", "research", "requirements", "pending_approval", "roadmap", "complete"];
   const currentIdx = order.indexOf(state.currentStep);
   const targetIdx = order.indexOf(targetStep);
 
   // Allow going forward or back one step, or jumping to completed steps
-  const allowed = targetIdx <= currentIdx + 1 || targetIdx === currentIdx;
+  // Special case: can only go to roadmap from pending_approval if approved
+  let allowed = targetIdx <= currentIdx + 1 || targetIdx === currentIdx;
+  
+  if (targetStep === "roadmap" && state.currentStep === "pending_approval" && !state.approvedRequirements) {
+    allowed = false;
+  }
 
   return { from: state.currentStep, to: targetStep, allowed };
 }
