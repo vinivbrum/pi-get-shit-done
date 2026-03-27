@@ -1,9 +1,9 @@
 {
   "name": "pi-get-shit-done",
-  "version": "0.3.0",
-  "description": "Pi-native Get Shit Done workflow extension with approval flow and task generation",
+  "version": "0.4.0",
+  "description": "Pi-native Get Shit Done workflow extension with research agent integration",
   "license": "MIT",
-  "keywords": ["pi-package", "gsd", "workflow", "spec-driven-development", "state-management", "task-generation"],
+  "keywords": ["pi-package", "gsd", "workflow", "spec-driven-development", "state-management", "task-generation", "research-agent"],
   "peerDependencies": {
     "@mariozechner/pi-coding-agent": "*"
   },

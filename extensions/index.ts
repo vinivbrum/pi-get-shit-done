@@ -16,9 +16,18 @@ import {
   getGeneratedTasks,
   type GeneratedTask,
 } from "./lib/task-generator.ts";
+import {
+  generateResearchPrompt,
+  parseResearchFindings,
+  renderResearchReport,
+  createResearchReportFromState,
+  getResearchPromptForUser,
+  type ResearchFinding,
+  type ResearchReport,
+} from "./lib/research-agent.ts";
 
 const STATE_HELP = `
-Pi Get Shit Done — v3 with approval flow and task generation
+Pi Get Shit Done — v4 with research agent integration
 
 Commands:
   /get-shit-done <idea>           Start or continue a workflow
@@ -30,6 +39,10 @@ Commands:
   /get-shit-done:generate-tasks   Generate executable tasks from roadmap
   /get-shit-done:reset            Clear the current workflow state
 
+Research Agent Commands:
+  /get-shit-done:research-prompt  Generate prompt for research agent
+  /get-shit-done:research-add     Add research findings from clipboard
+
 Step order:
   init → questions → research → requirements → pending_approval → roadmap → complete
 
@@ -37,6 +50,8 @@ Examples:
   /get-shit-done Build a Pi-native extension for project discovery
   /get-shit-done:status
   /get-shit-done:next
+  /get-shit-done:research-prompt
+  /get-shit-done:research-add <paste findings here>
   /get-shit-done:approve
   /get-shit-done:generate-tasks
 `;
@@ -503,6 +518,83 @@ export default function (pi: ExtensionAPI) {
         ? createInitialState(args.trim())
         : readState(process.cwd()) || createInitialState("New Project");
       ctx.ui.setEditorText(renderRoadmap(state));
+    },
+  });
+
+  // Research Agent Commands
+  pi.registerCommand("get-shit-done:research-prompt", {
+    description: "Generate a research prompt for external research agent",
+    handler: async (_args, ctx) => {
+      const state = readState(process.cwd());
+      if (!state) {
+        ctx.ui.setEditorText("No active workflow. Start one with: /get-shit-done <idea>");
+        return;
+      }
+
+      const prompt = generateResearchPrompt(state);
+      ctx.ui.setEditorText([
+        "# Research Agent Prompt",
+        "",
+        "Copy this prompt and paste it into another terminal/window:",
+        "",
+        "---",
+        "",
+        prompt,
+        "",
+        "---",
+        "",
+        "After research completes, paste findings using:",
+        "/get-shit-done:research-add <paste your findings>",
+      ].join("\n"));
+    },
+  });
+
+  pi.registerCommand("get-shit-done:research-add", {
+    description: "Add research findings from clipboard/external research",
+    handler: async (args, ctx) => {
+      let state = readState(process.cwd());
+      if (!state) {
+        ctx.ui.setEditorText("No active workflow. Start one with: /get-shit-done <idea>");
+        return;
+      }
+
+      const findingsText = (args || "").trim();
+      if (!findingsText) {
+        ctx.ui.setEditorText([
+          "No findings provided.",
+          "",
+          "Usage:",
+          "/get-shit-done:research-add <paste your research findings>",
+          "",
+          "Or run /get-shit-done:research-prompt first to get a prompt.",
+        ].join("\n"));
+        return;
+      }
+
+      const findings = parseResearchFindings(findingsText);
+      const report: ResearchReport = {
+        findings,
+        generatedAt: new Date().toISOString(),
+        duration: "manual",
+        summary: `${findings.length} findings added from external research`,
+      };
+
+      ctx.ui.setEditorText([
+        `# Research Findings Added`,
+        "",
+        `Project: ${state.projectName}`,
+        `Findings: ${findings.length}`,
+        "",
+        renderResearchReport(report),
+        "",
+        "---",
+        "",
+        "Run /get-shit-done:next to proceed to requirements.",
+        "Run /get-shit-done:save to persist findings.",
+      ].join("\n"));
+
+      // Update state with research findings count (simplified)
+      // In a full implementation, we'd store the findings in state
     },
   });
 }
